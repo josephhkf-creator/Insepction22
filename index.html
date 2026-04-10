@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Inspection — Nouveau relevé</title>
+  <link rel="stylesheet" href="shared.css">
+  <style>
+    .cover-divider {
+      height: 1px;
+      background: var(--border);
+      margin: 1rem 0;
+    }
+    .cover-date-row {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+    .date-icon {
+      font-size: 1rem;
+      flex-shrink: 0;
+    }
+    .cover-footer {
+      margin-top: 1.5rem;
+      text-align: center;
+      font-size: 0.75rem;
+      color: var(--text-muted);
+    }
+    .btn-start-wrap {
+      margin-top: 1.5rem;
+    }
+    /* Resuming banner */
+    .resume-banner {
+      background: var(--teal-light);
+      border: 1.5px solid var(--teal-mid);
+      border-radius: var(--radius-sm);
+      padding: 0.7rem 1rem;
+      font-size: 0.82rem;
+      color: var(--teal-dark);
+      margin-top: 1rem;
+      display: none;
+    }
+    .resume-banner.visible { display: block; }
+    .resume-banner strong { display: block; margin-bottom: 0.2rem; }
+  </style>
+</head>
+<body>
+  <div class="cover-page">
+
+    <!-- Logo -->
+    <div class="cover-logo">
+      <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+        <path d="M9 2a1 1 0 000 2h6a1 1 0 100-2H9zM4 5a2 2 0 012-2 3 3 0 003 3h6a3 3 0 003-3 2 2 0 012 2v14a2 2 0 01-2 2H6a2 2 0 01-2-2V5zm3 4a1 1 0 000 2h8a1 1 0 100-2H7zm0 4a1 1 0 000 2h8a1 1 0 100-2H7zm0 4a1 1 0 000 2h4a1 1 0 100-2H7z"/>
+      </svg>
+    </div>
+
+    <h1 class="cover-title">Rapport d'Inspection</h1>
+    <p class="cover-subtitle">Inspection Report &mdash; Formulaire de relevé terrain</p>
+
+    <div class="card cover-card">
+
+      <!-- Client -->
+      <div class="form-group">
+        <label class="field-label" for="client">
+          Client <span class="label-sub">/ Client</span>
+        </label>
+        <select id="client">
+          <option value="">— Sélectionner un client / Select a client —</option>
+          <option>Client A</option>
+          <option>Client B</option>
+          <option>Client C</option>
+          <option>Client D</option>
+          <option>Client E</option>
+          <option>Client F</option>
+          <option>Client G</option>
+          <option>Client H</option>
+        </select>
+        <div class="error-msg" id="err-client">Veuillez sélectionner un client / Please select a client</div>
+      </div>
+
+      <!-- Auditor -->
+      <div class="form-group">
+        <label class="field-label" for="auditor">
+          Auditeur <span class="label-sub">/ Auditor</span>
+        </label>
+        <input type="text" id="auditor" placeholder="Nom et prénom / Full name" autocomplete="name">
+        <div class="error-msg" id="err-auditor">Veuillez saisir votre nom / Please enter your name</div>
+      </div>
+
+      <!-- Date -->
+      <div class="form-group">
+        <label class="field-label" for="date">
+          Date
+        </label>
+        <div class="cover-date-row">
+          <span class="date-icon">📅</span>
+          <input type="text" id="date" readonly>
+        </div>
+      </div>
+
+      <div class="cover-divider"></div>
+
+      <!-- Resume banner (shown when existing data) -->
+      <div class="resume-banner" id="resume-banner">
+        <strong>Relevé existant détecté / Existing survey found</strong>
+        Cliquez sur "Commencer" pour reprendre ou réinitialiser.<br>
+        Click "Start" to resume or reset.
+      </div>
+
+      <!-- Start Button -->
+      <div class="btn-start-wrap">
+        <button class="btn btn-primary btn-full btn-lg" id="btn-start">
+          Commencer le relevé &rarr; / Start Survey
+        </button>
+      </div>
+
+    </div>
+
+    <p class="cover-footer">Données enregistrées localement &mdash; Data stored locally &bull; v1.0</p>
+  </div>
+
+  <script src="shared.js"></script>
+  <script>
+    // Auto-fill date
+    document.getElementById('date').value = formatDate(todayISO());
+
+    // Show resume banner if data exists
+    const existingFiches = Storage.getFiches();
+    const existingMeta   = Storage.getMeta();
+    if (existingFiches.length > 0 && existingMeta) {
+      document.getElementById('resume-banner').classList.add('visible');
+      // Pre-fill fields with last session values
+      const clientSel = document.getElementById('client');
+      const auditorIn = document.getElementById('auditor');
+      for (let i = 0; i < clientSel.options.length; i++) {
+        if (clientSel.options[i].value === existingMeta.client) {
+          clientSel.selectedIndex = i;
+          break;
+        }
+      }
+      auditorIn.value = existingMeta.auditor || '';
+    }
+
+    // Clear error styling on interaction
+    document.getElementById('client').addEventListener('change', () => clearErr('client'));
+    document.getElementById('auditor').addEventListener('input', () => clearErr('auditor'));
+
+    function clearErr(field) {
+      document.getElementById(field).classList.remove('input-error');
+      document.getElementById('err-' + field).classList.remove('visible');
+    }
+
+    function showErr(field, msg) {
+      const el = document.getElementById(field);
+      el.classList.add('input-error');
+      const errEl = document.getElementById('err-' + field);
+      errEl.classList.add('visible');
+      el.focus();
+    }
+
+    document.getElementById('btn-start').addEventListener('click', async () => {
+      const client  = document.getElementById('client').value.trim();
+      const auditor = document.getElementById('auditor').value.trim();
+
+      let valid = true;
+      if (!client)  { showErr('client');  valid = false; }
+      if (!auditor) { showErr('auditor'); valid = false; }
+      if (!valid) return;
+
+      // If existing fiches from a different client, ask to reset
+      const oldFiches = Storage.getFiches();
+      const oldMeta   = Storage.getMeta();
+      if (oldFiches.length > 0 && oldMeta && oldMeta.client !== client) {
+        const reset = await showConfirm(
+          'Réinitialiser le relevé? / Reset survey?',
+          `Un relevé existant pour "${oldMeta.client}" sera effacé.\nAn existing survey for "${oldMeta.client}" will be cleared.`,
+          'Réinitialiser / Reset',
+          'Annuler / Cancel'
+        );
+        if (reset) {
+          Storage.setFiches([]);
+        } else {
+          return;
+        }
+      } else if (oldFiches.length > 0 && oldMeta && oldMeta.client === client) {
+        // Same client — ask resume or restart
+        const doReset = await showConfirm(
+          'Reprendre ou réinitialiser? / Resume or reset?',
+          `Un relevé de ${oldFiches.length} fiche(s) existe. Réinitialiser pour repartir de zéro?\nAn existing survey with ${oldFiches.length} fiche(s) found. Reset to start fresh?`,
+          'Réinitialiser / Reset',
+          'Reprendre / Resume'
+        );
+        if (doReset) Storage.setFiches([]);
+      } else if (oldFiches.length === 0) {
+        // Fresh start — nothing to clear
+      }
+
+      Storage.setMeta({ client, auditor, date: todayISO() });
+      window.location.href = 'survey.html';
+    });
+  </script>
+</body>
+</html>

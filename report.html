@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Inspection — Rapport de synthèse</title>
+  <link rel="stylesheet" href="shared.css">
+  <style>
+    body { padding-bottom: 2rem; }
+
+    /* Summary cards */
+    .summary-row {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+      gap: 0.75rem;
+      margin-bottom: 1.5rem;
+    }
+
+    .summary-card {
+      background: white;
+      border-radius: var(--radius-sm);
+      box-shadow: var(--shadow);
+      padding: 0.9rem 1rem;
+      text-align: center;
+      border-top: 3px solid var(--border);
+    }
+    .summary-card.sev-faible { border-top-color: var(--sev-faible); }
+    .summary-card.sev-moyen  { border-top-color: var(--sev-moyen); }
+    .summary-card.sev-severe { border-top-color: var(--sev-severe); }
+    .summary-card.sev-total  { border-top-color: var(--teal); }
+
+    .summary-card .s-count {
+      font-size: 1.8rem;
+      font-weight: 800;
+      line-height: 1;
+      margin-bottom: 0.2rem;
+    }
+    .summary-card.sev-faible .s-count { color: var(--sev-faible); }
+    .summary-card.sev-moyen  .s-count { color: var(--sev-moyen); }
+    .summary-card.sev-severe .s-count { color: var(--sev-severe); }
+    .summary-card.sev-total  .s-count { color: var(--teal); }
+
+    .summary-card .s-label {
+      font-size: 0.68rem;
+      font-variant: small-caps;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+    }
+
+    /* Table text wrapping */
+    .col-probleme, .col-solution { max-width: 200px; }
+    .col-probleme p, .col-solution p {
+      margin: 0;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-size: 0.83rem;
+      line-height: 1.4;
+    }
+
+    /* Completed row dim */
+    tbody tr.row-termine { opacity: 0.6; }
+
+    /* All-good state */
+    .all-good {
+      text-align: center;
+      padding: 3.5rem 1rem;
+    }
+    .all-good .ag-icon { font-size: 3rem; margin-bottom: 0.75rem; }
+    .all-good h2 { color: var(--sev-faible); margin-bottom: 0.4rem; }
+    .all-good p  { color: var(--text-muted); font-size: 0.9rem; }
+
+    @media print {
+      .bottom-bar, .btn-retour, .btn-export { display: none !important; }
+      body { padding-bottom: 0; }
+      .summary-row { page-break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Header -->
+  <header class="header-bar">
+    <div class="header-info">
+      <span class="header-client" id="h-client"></span>
+      <span class="header-sep">·</span>
+      <span id="h-auditor"></span>
+      <span class="header-sep">·</span>
+      <span id="h-date"></span>
+    </div>
+    <div class="header-actions">
+      <button class="btn btn-ghost btn-retour" onclick="window.location.href='survey.html'">← Retour</button>
+      <button class="btn btn-outline btn-export" onclick="exportPDF()">⎙ PDF</button>
+    </div>
+  </header>
+
+  <main class="container">
+
+    <div class="section-title">Rapport de synthèse <span style="font-weight:400;color:var(--text-muted);font-size:0.85rem">/ Inspection Report</span></div>
+    <div class="section-sub" id="sub-count"></div>
+
+    <!-- Summary KPI cards -->
+    <div class="summary-row" id="summary-row"></div>
+
+    <!-- All-good state -->
+    <div class="all-good" id="all-good" style="display:none">
+      <div class="ag-icon">✅</div>
+      <h2>Tout est conforme / All clear</h2>
+      <p>Aucune observation avec impact détectée.<br>No impactful issues detected.</p>
+    </div>
+
+    <!-- Table -->
+    <div class="table-wrapper" id="table-wrapper" style="display:none">
+      <table id="report-table">
+        <thead>
+          <tr>
+            <th class="col-num">#</th>
+            <th class="col-photo">Photo</th>
+            <th class="col-lieu">
+              Lieu <span class="th-sub">/ Location</span>
+            </th>
+            <th class="col-probleme">
+              Problème constaté <span class="th-sub">/ Problem observed</span>
+            </th>
+            <th class="col-solution">
+              Solution recommandée <span class="th-sub">/ Recommended solution</span>
+            </th>
+            <th class="col-sev">
+              Sévérité <span class="th-sub">/ Severity</span>
+            </th>
+            <th class="col-statut">
+              Statut <span class="th-sub">/ Status</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody id="report-tbody"></tbody>
+      </table>
+    </div>
+
+  </main>
+
+  <script src="shared.js"></script>
+  <script>
+    let reportFiches = []; // fiches shown in table (filtered)
+    let allFiches    = []; // full list
+
+    function init() {
+      const meta = Storage.getMeta();
+      if (!meta) { window.location.href = 'index.html'; return; }
+
+      document.getElementById('h-client').textContent  = meta.client;
+      document.getElementById('h-auditor').textContent = meta.auditor;
+      document.getElementById('h-date').textContent    = formatDate(meta.date);
+
+      allFiches    = Storage.getFiches();
+      reportFiches = allFiches.filter(f => f.severite !== 'Sans impact');
+
+      buildSummary();
+
+      if (reportFiches.length === 0) {
+        document.getElementById('all-good').style.display = 'block';
+        document.getElementById('sub-count').textContent =
+          `0 observation(s) avec impact sur ${allFiches.length} fiche(s) totale(s) / 0 impactful issue(s) out of ${allFiches.length} item(s)`;
+      } else {
+        document.getElementById('table-wrapper').style.display = 'block';
+        document.getElementById('sub-count').textContent =
+          `${reportFiches.length} observation(s) avec impact sur ${allFiches.length} fiche(s) totale(s) / ${reportFiches.length} impactful issue(s) out of ${allFiches.length} item(s)`;
+        const tbody = document.getElementById('report-tbody');
+        reportFiches.forEach((f, i) => tbody.appendChild(buildRow(f, i + 1)));
+      }
+    }
+
+    /* ---- Summary KPI cards ---- */
+    function buildSummary() {
+      const counts = { 'Faible': 0, 'Moyen': 0, 'Sévère': 0 };
+      allFiches.forEach(f => { if (counts[f.severite] !== undefined) counts[f.severite]++; });
+
+      const container = document.getElementById('summary-row');
+      const defs = [
+        { key: 'Sévère',  cls: 'sev-severe', label: 'Sévère / Severe' },
+        { key: 'Moyen',   cls: 'sev-moyen',  label: 'Moyen / Medium' },
+        { key: 'Faible',  cls: 'sev-faible', label: 'Faible / Low' },
+      ];
+      defs.forEach(d => {
+        const card = document.createElement('div');
+        card.className = `summary-card ${d.cls}`;
+        card.innerHTML = `<div class="s-count">${counts[d.key]}</div><div class="s-label">${d.label}</div>`;
+        container.appendChild(card);
+      });
+      // Total
+      const total = document.createElement('div');
+      total.className = 'summary-card sev-total';
+      total.innerHTML = `<div class="s-count">${allFiches.length}</div><div class="s-label">Total fiches</div>`;
+      container.appendChild(total);
+    }
+
+    /* ---- Build table row ---- */
+    function buildRow(fiche, n) {
+      const tr = document.createElement('tr');
+      tr.dataset.id = fiche.id;
+      if (fiche.statut === 'Terminé') tr.classList.add('row-termine');
+
+      const photoCell = fiche.photo
+        ? `<img src="${fiche.photo}" alt="Photo ${n}">`
+        : `<div class="no-photo">📷</div>`;
+
+      const statuts = ['Nouveau', 'En cours', 'Terminé'];
+      const opts = statuts.map(s =>
+        `<option value="${s}" ${fiche.statut === s ? 'selected' : ''}>${s}</option>`
+      ).join('');
+
+      tr.innerHTML = `
+        <td class="col-num">${n}</td>
+        <td class="col-photo">${photoCell}</td>
+        <td class="col-lieu">${escapeHTML(fiche.lieu)}</td>
+        <td class="col-probleme"><p>${escapeHTML(fiche.probleme)}</p></td>
+        <td class="col-solution"><p>${escapeHTML(fiche.solution)}</p></td>
+        <td class="col-sev">${badgeHTML(fiche.severite)}</td>
+        <td class="col-statut">
+          <select class="statut-select" data-id="${fiche.id}" aria-label="Statut">
+            ${opts}
+          </select>
+        </td>
+      `;
+
+      const sel = tr.querySelector('.statut-select');
+      applyStatutStyle(sel);
+
+      sel.addEventListener('change', e => {
+        fiche.statut = e.target.value;
+        applyStatutStyle(e.target);
+
+        // Dim row if Terminé
+        if (fiche.statut === 'Terminé') tr.classList.add('row-termine');
+        else tr.classList.remove('row-termine');
+
+        // Persist: update matching fiche in full list
+        const all = Storage.getFiches();
+        const target = all.find(f => f.id === fiche.id);
+        if (target) { target.statut = fiche.statut; Storage.setFiches(all); }
+
+        showToast('Statut mis à jour / Status updated', 'ok');
+      });
+
+      return tr;
+    }
+
+    function applyStatutStyle(sel) {
+      const map = {
+        'Nouveau':  'statut-nouveau',
+        'En cours': 'statut-en-cours',
+        'Terminé':  'statut-termine',
+      };
+      sel.className = 'statut-select ' + (map[sel.value] || 'statut-nouveau');
+    }
+
+    init();
+  </script>
+</body>
+</html>

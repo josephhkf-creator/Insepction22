@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Inspection — Relevé</title>
+  <link rel="stylesheet" href="shared.css">
+  <style>
+    /* Survey-specific overrides */
+    body { padding-bottom: 2rem; }
+
+    .survey-meta {
+      font-size: 0.78rem;
+      color: var(--text-muted);
+    }
+
+    /* Bottom action bar (mobile) */
+    .bottom-bar {
+      position: sticky;
+      bottom: 0;
+      background: white;
+      border-top: 1px solid var(--border);
+      padding: 0.75rem 1rem;
+      display: flex;
+      gap: 0.6rem;
+      z-index: 100;
+      box-shadow: 0 -2px 12px rgba(0,0,0,0.08);
+    }
+
+    .bottom-bar .btn { flex: 1; }
+
+    /* Severity group spacing */
+    .severity-wrap { margin-top: 0.5rem; }
+
+    /* Photo change overlay */
+    .photo-zone.has-photo::after {
+      content: '✎';
+      position: absolute;
+      bottom: 6px;
+      right: 8px;
+      background: rgba(0,0,0,0.55);
+      color: white;
+      border-radius: 4px;
+      font-size: 0.75rem;
+      padding: 2px 5px;
+      pointer-events: none;
+    }
+
+    /* Fiche card top accent line based on severity */
+    .fiche-card { border-top: 3px solid var(--border); }
+    .fiche-card[data-sev="Faible"]      { border-top-color: var(--sev-faible); }
+    .fiche-card[data-sev="Moyen"]       { border-top-color: var(--sev-moyen); }
+    .fiche-card[data-sev="Sévère"]      { border-top-color: var(--sev-severe); }
+    .fiche-card[data-sev="Sans impact"] { border-top-color: var(--border); }
+
+    /* Autosave indicator */
+    .autosave-dot {
+      display: inline-block;
+      width: 7px; height: 7px;
+      border-radius: 50%;
+      background: var(--sev-faible);
+      margin-right: 4px;
+      vertical-align: middle;
+      transition: background 0.3s;
+    }
+    .autosave-dot.saving { background: var(--sev-moyen); }
+
+    @media print {
+      .bottom-bar { display: none !important; }
+      body { padding-bottom: 0; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Header -->
+  <header class="header-bar">
+    <div class="header-info">
+      <span class="header-client" id="h-client"></span>
+      <span class="header-sep">·</span>
+      <span id="h-auditor"></span>
+      <span class="header-sep">·</span>
+      <span id="h-date"></span>
+    </div>
+    <div class="header-actions">
+      <span style="font-size:0.72rem;color:var(--text-muted);align-self:center">
+        <span class="autosave-dot" id="autosave-dot"></span>
+        <span id="autosave-label">Sauvegardé</span>
+      </span>
+      <button class="btn btn-outline btn-export" onclick="exportPDF()">⎙ PDF</button>
+    </div>
+  </header>
+
+  <!-- Fiches container -->
+  <main class="container">
+    <div id="fiches-container"></div>
+
+    <button class="btn btn-add-fiche" id="btn-add">
+      + Ajouter une fiche &nbsp;/&nbsp; Add fiche
+    </button>
+  </main>
+
+  <!-- Bottom action bar -->
+  <div class="bottom-bar">
+    <button class="btn btn-ghost" onclick="window.location.href='index.html'">← Accueil</button>
+    <button class="btn btn-primary btn-terminer" id="btn-terminer">
+      Terminer le relevé ✓
+    </button>
+  </div>
+
+  <script src="shared.js"></script>
+  <script>
+    /* ---- State ---- */
+    let fiches = [];
+
+    /* ---- Init ---- */
+    function init() {
+      const meta = Storage.getMeta();
+      if (!meta) { window.location.href = 'index.html'; return; }
+
+      document.getElementById('h-client').textContent  = meta.client;
+      document.getElementById('h-auditor').textContent = meta.auditor;
+      document.getElementById('h-date').textContent    = formatDate(meta.date);
+
+      fiches = Storage.getFiches();
+      if (fiches.length === 0) {
+        addFiche(false);
+      } else {
+        fiches.forEach(f => renderFiche(f));
+      }
+    }
+
+    /* ---- Add Fiche ---- */
+    function addFiche(scroll = true) {
+      const fiche = {
+        id:       genId(),
+        lieu:     '',
+        probleme: '',
+        solution: '',
+        severite: 'Sans impact',
+        photo:    null,
+        statut:   'Nouveau'
+      };
+      fiches.push(fiche);
+      const el = renderFiche(fiche);
+      autoSave();
+      if (scroll) {
+        setTimeout(() => el.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50);
+      }
+      return el;
+    }
+
+    /* ---- Render a single fiche card ---- */
+    function renderFiche(fiche) {
+      const idx = fiches.indexOf(fiche) + 1;
+      const el = document.createElement('div');
+      el.className = 'card fiche-card';
+      el.dataset.id  = fiche.id;
+      el.dataset.sev = fiche.severite;
+
+      el.innerHTML = buildFicheHTML(fiche, idx);
+      document.getElementById('fiches-container').appendChild(el);
+      attachListeners(el, fiche);
+      return el;
+    }
+
+    /* ---- Build fiche HTML ---- */
+    function buildFicheHTML(fiche, idx) {
+      const sevs = ['Sans impact', 'Faible', 'Moyen', 'Sévère'];
+      const sevRadios = sevs.map(s => `
+        <input type="radio" name="sev_${fiche.id}" id="sev_${fiche.id}_${s.replace(/\s/g,'_')}"
+               value="${s}" ${fiche.severite === s ? 'checked' : ''}>
+        <label class="sev-label" for="sev_${fiche.id}_${s.replace(/\s/g,'_')}" data-sev="${s}">${s}</label>
+      `).join('');
+
+      const photoInner = fiche.photo
+        ? `<img src="${fiche.photo}" alt="Photo fiche ${idx}">`
+        : `<div class="photo-placeholder">
+             <span class="photo-icon">📷</span>
+             Ajouter une photo<br><small style="opacity:0.7">Add photo</small>
+           </div>`;
+
+      return `
+        <div class="fiche-header">
+          <span class="fiche-num">Fiche #${idx} &nbsp;/&nbsp; Item #${idx}</span>
+          <button class="btn btn-danger btn-delete-fiche" type="button">✕ Supprimer</button>
+        </div>
+
+        <div class="fiche-grid">
+          <!-- Photo column -->
+          <div class="fiche-photo-col">
+            <label class="field-label">Photo</label>
+            <div class="photo-zone ${fiche.photo ? 'has-photo' : ''}"
+                 tabindex="0" role="button" aria-label="Ajouter une photo / Add photo">
+              ${photoInner}
+              <input type="file" accept="image/*" capture="environment"
+                     class="photo-input" style="display:none" aria-hidden="true">
+            </div>
+          </div>
+
+          <!-- Fields column -->
+          <div class="fiche-fields-col">
+            <div class="form-group">
+              <label class="field-label" for="lieu_${fiche.id}">
+                Lieu <span class="label-sub">/ Location</span>
+              </label>
+              <input type="text" id="lieu_${fiche.id}" class="field-lieu"
+                     value="${escapeHTML(fiche.lieu)}"
+                     placeholder="Ex: Couloir nord, RDC / North corridor, Ground floor">
+            </div>
+
+            <div class="form-group">
+              <label class="field-label" for="prob_${fiche.id}">
+                Problème constaté <span class="label-sub">/ Problem observed</span>
+              </label>
+              <textarea id="prob_${fiche.id}" class="field-probleme" rows="3"
+                        placeholder="Décrire le problème observé… / Describe the problem…">${escapeHTML(fiche.probleme)}</textarea>
+            </div>
+
+            <div class="form-group">
+              <label class="field-label" for="sol_${fiche.id}">
+                Solution recommandée <span class="label-sub">/ Recommended solution</span>
+              </label>
+              <textarea id="sol_${fiche.id}" class="field-solution" rows="3"
+                        placeholder="Action corrective préconisée… / Recommended corrective action…">${escapeHTML(fiche.solution)}</textarea>
+            </div>
+          </div>
+        </div>
+
+        <!-- Severity -->
+        <div class="form-group severity-wrap">
+          <label class="field-label">
+            Sévérité <span class="label-sub">/ Severity</span>
+          </label>
+          <div class="severity-group">${sevRadios}</div>
+        </div>
+      `;
+    }
+
+    /* ---- Attach event listeners to a fiche card ---- */
+    function attachListeners(el, fiche) {
+      /* Text fields */
+      el.querySelector('.field-lieu').addEventListener('input', e => {
+        fiche.lieu = e.target.value; debouncedSave();
+      });
+      el.querySelector('.field-probleme').addEventListener('input', e => {
+        fiche.probleme = e.target.value; debouncedSave();
+      });
+      el.querySelector('.field-solution').addEventListener('input', e => {
+        fiche.solution = e.target.value; debouncedSave();
+      });
+
+      /* Severity */
+      el.querySelectorAll(`input[name="sev_${fiche.id}"]`).forEach(radio => {
+        radio.addEventListener('change', e => {
+          fiche.severite = e.target.value;
+          el.dataset.sev = fiche.severite;
+          autoSave();
+        });
+      });
+
+      /* Photo zone */
+      const photoZone  = el.querySelector('.photo-zone');
+      const photoInput = el.querySelector('.photo-input');
+
+      function openPicker() { photoInput.click(); }
+      photoZone.addEventListener('click', openPicker);
+      photoZone.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openPicker(); }
+      });
+
+      photoInput.addEventListener('change', async e => {
+        const file = e.target.files[0];
+        if (!file) return;
+        try {
+          const b64 = await resizeImage(file);
+          fiche.photo = b64;
+          // Update zone in-place
+          photoZone.classList.add('has-photo');
+          photoZone.innerHTML = `<img src="${b64}" alt="Photo">
+            <input type="file" accept="image/*" capture="environment"
+                   class="photo-input" style="display:none">`;
+          photoZone.querySelector('.photo-input').addEventListener('change', async ev => {
+            const f2 = ev.target.files[0];
+            if (!f2) return;
+            const b2 = await resizeImage(f2);
+            fiche.photo = b2;
+            photoZone.querySelector('img').src = b2;
+            autoSave();
+          });
+          autoSave();
+        } catch (err) {
+          showToast('Erreur photo / Photo error', 'err');
+          console.error(err);
+        }
+      });
+
+      /* Delete */
+      el.querySelector('.btn-delete-fiche').addEventListener('click', async () => {
+        if (fiches.length === 1) {
+          showToast('Au moins une fiche requise / At least one item required', 'warn');
+          return;
+        }
+        const ok = await showConfirm(
+          'Supprimer la fiche? / Delete item?',
+          'Cette action est irréversible. / This cannot be undone.',
+          'Supprimer / Delete',
+          'Annuler / Cancel'
+        );
+        if (!ok) return;
+        fiches = fiches.filter(f => f.id !== fiche.id);
+        el.remove();
+        renumber();
+        autoSave();
+      });
+    }
+
+    /* ---- Renumber fiche headers ---- */
+    function renumber() {
+      document.querySelectorAll('.fiche-card').forEach((el, i) => {
+        const n = i + 1;
+        el.querySelector('.fiche-num').innerHTML = `Fiche #${n} &nbsp;/&nbsp; Item #${n}`;
+      });
+    }
+
+    /* ---- Save ---- */
+    function autoSave() {
+      const dot   = document.getElementById('autosave-dot');
+      const label = document.getElementById('autosave-label');
+      dot.classList.add('saving');
+      label.textContent = 'Sauvegarde…';
+      Storage.setFiches(fiches);
+      setTimeout(() => {
+        dot.classList.remove('saving');
+        label.textContent = 'Sauvegardé / Saved';
+      }, 500);
+    }
+
+    let saveTimer = null;
+    function debouncedSave() {
+      clearTimeout(saveTimer);
+      saveTimer = setTimeout(autoSave, 800);
+    }
+
+    /* Auto-save every 30s as safety net */
+    setInterval(autoSave, 30000);
+
+    /* ---- Terminer ---- */
+    document.getElementById('btn-terminer').addEventListener('click', async () => {
+      const hasContent = fiches.some(f => f.lieu || f.probleme || f.solution);
+      if (!hasContent) {
+        showToast('Remplissez au moins une fiche / Fill at least one item', 'warn');
+        return;
+      }
+      autoSave();
+      window.location.href = 'report.html';
+    });
+
+    /* ---- Add fiche button ---- */
+    document.getElementById('btn-add').addEventListener('click', () => addFiche(true));
+
+    /* ---- Boot ---- */
+    init();
+  </script>
+</body>
+</html>
